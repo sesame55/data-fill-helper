@@ -671,3 +671,11 @@ select,
 .stat.film-high-stat { background: #f8cbad; }
 .stat.film-mid-stat { background: #ddebf7; }
 .stat.film-copy-stat { background: #e4dfec; }
+
+/* 教學活動查核 */
+.ac-months { display: flex; flex-wrap: wrap; gap: 0.3rem 1rem; }
+.file-table tr td.ac-v { color: #1a7f37; text-align: center; }
+.file-table tr td.ac-x { color: #d00; font-weight: 600; text-align: center; }
+.file-table tr td.ac-flag, .ac-legend.ac-flag { background: #fff59d; color: #b00; max-width: 14rem; font-size: 0.85em; }
+.file-table tr td.ac-ion { background: #f44; color: #fff; text-align: center; font-weight: 600; }
+.ac-legend { padding: 0 0.3rem; border-radius: 3px; }
