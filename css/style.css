@@ -679,3 +679,7 @@ select,
 .file-table tr td.ac-flag, .ac-legend.ac-flag { background: #fff59d; color: #b00; max-width: 14rem; font-size: 0.85em; }
 .file-table tr td.ac-ion { background: #f44; color: #fff; text-align: center; font-weight: 600; }
 .ac-legend { padding: 0 0.3rem; border-radius: 3px; }
+
+/* 全人會議獎勵金 */
+.file-table tr.mt-override td { background: #fff8e1; }
+#mt-list h4 { margin: 1rem 0 0.4rem; }
