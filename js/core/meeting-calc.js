@@ -1,5 +1,5 @@
 /*
- * 全人會議獎勵金：計算表（會議出席明細）→ 每月「全人會議人員出席會議數」統計表（純計算，不碰 DOM）
+ * 全人會議獎勵金：出席人員明細 → 每月「全人會議人員出席會議數」統計表（純計算，不碰 DOM）
  *
  * 身分別判斷（依 2026 年 1、2 月人工計算範本驗證，主治／其他醫事人員的人數與次數完全相同）：
  *   1. 沒有出席卡號（只有啟動紀錄）→ 啟動者（同範本）
@@ -11,7 +11,10 @@
  * 系統匯出的「出席職類」常不準（護理師登成醫師或其它、住院醫師登成醫師），所以職類為 醫師／其它／復健治療師 時，
  * 先依職稱換成實際職類（例：職稱「契約護理」→ 護理師、「聘用住院醫師」→ R住院醫師）。
  * 參與會議數：同一卡號在當月出現的筆數（同範本 COUNTIFS）。
- * 卡號不在全院名單（帳號欄）者，整列標紅字。
+ * 紅字（照常計費，H 欄備註原因）：
+ *   - 新進醫事人員：名單內到現職日為 2026 年者；「符合臨培學員資格」註記期滿者不算（照常、不標），離職者照樣標示
+ *   - 實見習學生：實見習登錄名單內、實（見）習期間涵蓋該月者（學生卡號每年重複使用，所以要看期間）
+ *   - 不在全院名單：卡號不在全院名單（帳號欄）
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
@@ -104,6 +107,76 @@
     return set;
   }
 
+  /* ---------- 新進醫事人員、實見習學生名單 ---------- */
+  const NEWSTAFF_YEAR = 2026;
+  const headCells = (row) => (row || []).map((c) => clean(c).replace(/\s/g, ''));
+  const isNewStaffHeader = (row) => { const h = headCells(row); return h.includes('卡號') && h.includes('到現職日'); };
+  const isStudentHeader = (row) => {
+    const h = headCells(row);
+    return (h.includes('卡號') || h.includes('帳號')) && h.includes('實(見)習期間_起') && h.includes('實(見)習期間_迄');
+  };
+  /** 日期 → YYYY-MM-DD（接受 Date、20260105、115/1/5、2026-01-05） */
+  function isoDay(v) {
+    if (v == null || v === '') return '';
+    if (v instanceof Date) {
+      const t = new Date(v.getTime() + 12 * 3600000);
+      return `${t.getFullYear()}-${pad2(t.getMonth() + 1)}-${pad2(t.getDate())}`;
+    }
+    const s = clean(v);
+    let m = s.match(/^(\d{4})(\d{2})(\d{2})$/);
+    if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+    m = s.match(/^(\d{3,4})[/.-](\d{1,2})[/.-](\d{1,2})/);
+    if (m) return `${Number(m[1]) < 1000 ? Number(m[1]) + 1911 : m[1]}-${pad2(m[2])}-${pad2(m[3])}`;
+    return '';
+  }
+
+  /** 新進醫事人員：sheets = [{ name, aoa }]；回傳 Map(卡號 → 備註文字) */
+  function parseNewStaff(sheets) {
+    const map = new Map();
+    for (const { aoa } of sheets) {
+      const hi = aoa.findIndex((r) => isNewStaffHeader(r));
+      if (hi < 0) continue;
+      const h = headCells(aoa[hi]);
+      const ci = h.indexOf('卡號'); const di = h.indexOf('到現職日');
+      const qi = h.findIndex((x) => x.startsWith('符合臨培')); const ti = h.indexOf('接受訓練');
+      for (const r of aoa.slice(hi + 1)) {
+        const card = normCard(r && r[ci]);
+        if (!card) continue;
+        if (!isoDay(r[di]).startsWith(String(NEWSTAFF_YEAR))) continue;
+        const q = [qi, ti].filter((i) => i >= 0).map((i) => clean(r[i])).join(' ');   // 資格與訓練註記一起看
+        if (q.includes('期滿')) continue;
+        map.set(card, q.includes('離職') ? '新進醫事人員（離職）' : '新進醫事人員');   // 「辭職再任」是在職，不算離職
+      }
+    }
+    return map;
+  }
+
+  /** 實見習學生：回傳 Map(卡號 → [{ from, to }]) */
+  function parseStudents(sheets) {
+    const map = new Map();
+    for (const { aoa } of sheets) {
+      const hi = aoa.findIndex((r) => isStudentHeader(r));
+      if (hi < 0) continue;
+      const h = headCells(aoa[hi]);
+      const ci = h.includes('卡號') ? h.indexOf('卡號') : h.indexOf('帳號');
+      const fi = h.indexOf('實(見)習期間_起'); const ti = h.indexOf('實(見)習期間_迄');
+      for (const r of aoa.slice(hi + 1)) {
+        const card = normCard(r && r[ci]);
+        if (!/^[0-9A-Z]{3,6}$/.test(card)) continue;
+        const list = map.get(card) || [];
+        list.push({ from: isoDay(r[fi]), to: isoDay(r[ti]) });
+        map.set(card, list);
+      }
+    }
+    return map;
+  }
+  /** 學生期間是否涵蓋 ym 月（沒有日期就當作涵蓋） */
+  function studentInMonth(periods, ym) {
+    if (!periods) return false;
+    const first = `${ym}-01`; const last = `${ym}-31`;
+    return periods.some((p) => (!p.from || p.from <= last) && (!p.to || p.to >= first));
+  }
+
   /* ---------- 身分別 ---------- */
   const STUDENT_JOB = /^(CL|Intern|PGY|R住院|實習|見習)/i;
   const STUDENT_TITLE = /學生|實習|見習|住院醫師|進修醫師/;
@@ -144,12 +217,23 @@
     return [...c.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([ym, n]) => ({ ym, n }));
   }
 
-  /** overrides: Map(row → 身分別) 人工調整 */
-  function planMonth(records, ym, roster, overrides = new Map()) {
+  /**
+   * overrides: Map(row → 身分別) 人工調整
+   * lists: { newStaff: Map, students: Map }（parseNewStaff／parseStudents 的結果，可省略）
+   */
+  function planMonth(records, ym, roster, overrides = new Map(), lists = {}) {
+    const notesOf = (card) => {
+      if (!card) return [];
+      const n = [];
+      if (lists.newStaff && lists.newStaff.has(card)) n.push(lists.newStaff.get(card));
+      if (lists.students && studentInMonth(lists.students.get(card), ym)) n.push('實見習學生');
+      if (roster && !roster.has(card)) n.push('不在全院名單');
+      return n;
+    };
     const rows = records.filter((r) => r.ym === ym).map((r) => {
       const auto = classify(r);
       const kind = overrides.get(r.row) || auto;
-      return { ...r, auto, kind, fixedJob: fixJob(r) };
+      return { ...r, auto, kind, fixedJob: fixJob(r), notes: notesOf(r.card) };
     });
     const group = (kind) => {
       const by = new Map();
@@ -161,7 +245,10 @@
       }
       return [...by.values()]
         .sort((a, b) => (a.card < b.card ? -1 : a.card > b.card ? 1 : 0))
-        .map((g) => ({ ...g, missing: roster ? !roster.has(g.card) : false, amount: g.count * PAY[kind] }));
+        .map((g) => {
+          const notes = notesOf(g.card);
+          return { ...g, notes, red: notes.length > 0, missing: notes.includes('不在全院名單'), amount: g.count * PAY[kind] };
+        });
     };
     const main = group(KIND.MAIN);
     const other = group(KIND.OTHER);
@@ -218,12 +305,19 @@
     await wb.xlsx.load(buffer);
     const tpl = wb.getWorksheet(templateName);
     if (!tpl) throw new Error(`找不到範本工作表「${templateName}」`);
+    // 範本本身也要重新產生時：先改名保留，最後再刪
+    const tplRegenerated = plans.some((p) => p.sheetName === templateName);
+    const isMonth = (ws) => /^\d{6}$/.test(ws.name);
+    const origAll = [...wb.worksheets].sort((x, y) => x.orderNo - y.orderNo);
+    const origBefore = new Set(origAll.slice(0, Math.max(0, origAll.findIndex(isMonth))).map((w) => w.name));   // 原本排在月份前面的其他工作表
+    if (tplRegenerated) tpl.name = '__範本暫存__';
     const L = locate(tpl);
     const maxCol = Math.max(tpl.columnCount, 7);
     const dateText = `製表日期：${today.getFullYear()}/${pad2(today.getMonth() + 1)}/${pad2(today.getDate())}`;
 
     for (const plan of [...plans].sort((a, b) => (a.ym < b.ym ? -1 : 1))) {
-      if (wb.getWorksheet(plan.sheetName)) wb.removeWorksheet(wb.getWorksheet(plan.sheetName).id);
+      const old = wb.getWorksheet(plan.sheetName);
+      if (old && old !== tpl) wb.removeWorksheet(old.id);
       const ws = wb.addWorksheet(plan.sheetName, {
         pageSetup: clone(tpl.pageSetup), views: clone(tpl.views), properties: clone(tpl.properties),
       });
@@ -233,6 +327,7 @@
         if (tc.width) ws.getColumn(c).width = tc.width;
         if (tc.hidden) ws.getColumn(c).hidden = true;
       }
+      ws.getColumn(8).width = Math.max(ws.getColumn(8).width || 0, 26);
 
       const nMain = Math.max(1, plan.main.length);
       const nOther = Math.max(1, plan.other.length);
@@ -263,7 +358,9 @@
           const vals = g ? [g.job, g.card, g.name, g.title, g.unit, g.count] : [null, null, null, null, null, null];
           vals.forEach((v, k) => { row.getCell(k + 1).value = v; });
           row.getCell(7).value = { formula: `F${rn}*${rate}`, result: g ? g.amount : 0 };
-          if (g && g.missing) {
+          row.getCell(8).value = g && g.notes.length ? g.notes.join('、') : null;
+          if (g && g.red) {
+            row.getCell(8).style = { font: { ...((clone(row.getCell(1).style) || {}).font || {}), color: { argb: 'FFFF0000' } } };
             for (let c = 1; c <= 7; c += 1) {
               const cell = row.getCell(c);
               const style = clone(cell.style) || {};
@@ -273,6 +370,12 @@
           }
         }
       };
+      // 表頭加「備註」欄（樣式同 G 欄表頭）
+      [L.mainHead, L.otherHead + off2].forEach((r) => {
+        const hc = ws.getRow(r).getCell(8);
+        hc.value = '備註';
+        hc.style = clone(ws.getRow(r).getCell(7).style) || {};
+      });
       fill(plan.main, mainFirst, nMain, L.mainHead + 1, 300);
       fill(plan.other, otherFirst, nOther, L.otherHead + 1, 100);
 
@@ -315,13 +418,13 @@
       }
     }
 
-    // 工作表順序：月份工作表依名稱排在一起（放在原本最後一張月份工作表的位置），其他工作表（如「範例」）維持原順序
+    if (tplRegenerated) wb.removeWorksheet(tpl.id);
+
+    // 工作表順序：月份工作表依名稱排在一起；原本排在第一張月份工作表前面的其他工作表留在前面，其餘（如「範例」）放後面
     const all = [...wb.worksheets].sort((a, b) => a.orderNo - b.orderNo);
-    const isMonth = (ws) => /^\d{6}$/.test(ws.name);
     const monthsSorted = all.filter(isMonth).sort((a, b) => (a.name < b.name ? -1 : 1));
-    const lastMonthPos = all.map(isMonth).lastIndexOf(true, all.length - 1 - plans.length);
     const others = all.filter((ws) => !isMonth(ws));
-    const before = others.filter((ws) => all.indexOf(ws) < Math.max(lastMonthPos, 0));
+    const before = others.filter((ws) => origBefore.has(ws.name));
     const after = others.filter((ws) => !before.includes(ws));
     [...before, ...monthsSorted, ...after].forEach((ws, i) => { ws.orderNo = i; });
     return wb.xlsx.writeBuffer();
@@ -344,13 +447,13 @@
       return new Date(Date.UTC(t.getFullYear(), t.getMonth(), t.getDate()));
     };
     const styleAll = (ws) => ws.eachRow({ includeEmpty: false }, (row) => row.eachCell({ includeEmpty: false }, (c) => { if (!c.font || !c.font.color) c.font = font; }));
-    const missingCards = new Set([...plan.main, ...plan.other].filter((g) => g.missing).map((g) => g.card));
 
     // ① 出席人員
     const nCols = Math.max(header.length, 15);
     const ws1 = wb.addWorksheet('出席人員', { views: [{ state: 'frozen', ySplit: 1 }] });
     const head = header.slice(0, nCols);
     head[nCols] = '身分別';
+    head[nCols + 1] = '備註';
     ws1.addRow(head);
     ws1.getRow(1).alignment = { wrapText: true, vertical: 'middle' };
     const jobCol = plan.rows.length ? plan.rows[0].idx.job + 1 : 11;
@@ -358,12 +461,13 @@
       const vals = r.cells.slice(0, nCols).map(fixDate);
       while (vals.length < nCols) vals.push(null);
       vals[jobCol - 1] = r.fixedJob || vals[jobCol - 1];
-      const row = ws1.addRow([...vals, r.kind]);
+      const row = ws1.addRow([...vals, r.kind, r.notes.join('、') || null]);
+      if (r.notes.length) for (let c = 1; c <= nCols + 2; c += 1) row.getCell(c).font = red;
       if (r.fixedJob && r.fixedJob !== r.job) row.getCell(jobCol).fill = yellow;
       [1, 5].forEach((c) => { if (row.getCell(c).value instanceof Date) row.getCell(c).numFmt = 'yyyy/mm/dd'; });
     }
-    ws1.autoFilter = { from: { row: 1, column: 1 }, to: { row: Math.max(1, plan.rows.length + 1), column: nCols + 1 } };
-    [14.4, 15.9, 10.3, 12, 14.4, 9.4, 9, 9.7, 9.6, 6, 15.7, 9.4, 9, 21.9, 20, 12].forEach((w, i) => { ws1.getColumn(i + 1).width = w; });
+    ws1.autoFilter = { from: { row: 1, column: 1 }, to: { row: Math.max(1, plan.rows.length + 1), column: nCols + 2 } };
+    [14.4, 15.9, 10.3, 12, 14.4, 9.4, 9, 9.7, 9.6, 6, 15.7, 9.4, 9, 21.9, 20, 12, 24].forEach((w, i) => { ws1.getColumn(i + 1).width = w; });
 
     // ② 主治醫師+其他醫事人員
     const ws2 = wb.addWorksheet('主治醫師+其他醫事人員');
@@ -372,7 +476,7 @@
     const sub = [h('job', '出席職類'), h('card', '出席卡號'), h('name', '出席人員'), h('title', '職稱'), h('unit', '單位')];
     const left = plan.rows.filter((r) => r.kind === KIND.MAIN || r.kind === KIND.OTHER);
     const right = [...plan.main.map((g) => ({ ...g, kind: KIND.MAIN })), ...plan.other.map((g) => ({ ...g, kind: KIND.OTHER }))];
-    ws2.addRow([...sub, '身分別', null, ...sub, null, '身分別']);
+    ws2.addRow([...sub, '身分別', null, ...sub, null, '身分別', '備註']);
     ws2.getRow(1).alignment = { wrapText: true, vertical: 'middle' };
     const n = Math.max(left.length, right.length);
     for (let i = 0; i < n; i += 1) {
@@ -385,13 +489,14 @@
         [g.job, g.card, g.name, g.title, g.unit].forEach((v, k) => { row.getCell(k + 8).value = v; });
         row.getCell(13).value = { formula: `COUNTIFS(B:B,I${rn},F:F,N${rn})`, result: g.count };
         row.getCell(14).value = g.kind;
-        if (missingCards.has(g.card)) for (let c = 8; c <= 14; c += 1) row.getCell(c).font = red;
+        row.getCell(15).value = g.notes.join('、') || null;
+        if (g.red) for (let c = 8; c <= 15; c += 1) row.getCell(c).font = red;
       }
     }
-    [10, 9.6, 10, 16, 16, 13, 3, 10, 9.6, 10, 16, 16, 8, 13].forEach((w, i) => { ws2.getColumn(i + 1).width = w; });
+    [10, 9.6, 10, 16, 16, 13, 3, 10, 9.6, 10, 16, 16, 8, 13, 24].forEach((w, i) => { ws2.getColumn(i + 1).width = w; });
     styleAll(ws1); styleAll(ws2);
     return wb.xlsx.writeBuffer();
   }
 
-  return { KIND, PAY, buildAttendanceWorkbook, isRawHeader, isRosterHeader, isSummarySheet, parseRaw, parseRoster, classify, fixJob, months, planMonth, locate, buildWorkbook };
+  return { KIND, PAY, buildAttendanceWorkbook, isNewStaffHeader, isStudentHeader, parseNewStaff, parseStudents, studentInMonth, isRawHeader, isRosterHeader, isSummarySheet, parseRaw, parseRoster, classify, fixJob, months, planMonth, locate, buildWorkbook };
 });

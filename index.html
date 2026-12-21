@@ -82,7 +82,7 @@
           <button class="feature-card" data-goto="meeting">
             <span class="card-tag">可使用</span>
             <h3>全人會議獎勵金</h3>
-            <p>全人會議<b>計算表</b> ＋ 統計表 ＋ 全院名單：依月份統計主治醫師（300 元／次）與其他醫事人員（100 元／次）出席次數，卡號不在全院名單者標紅字。</p>
+            <p>全人會議<b>出席人員明細</b> ＋ 統計表 ＋ 名單：依月份統計主治醫師（300 元／次）與其他醫事人員（100 元／次）出席次數，新進醫事人員、實見習學生、不在全院名單者標紅字。</p>
           </button>
           <div class="feature-card disabled">
             <span class="card-tag gray">規劃中</span>
@@ -443,24 +443,24 @@
         <h2>全人會議獎勵金</h2>
         <div class="step">
           <h3>① 匯入檔案</h3>
-          <p class="muted small">拖入 <b>全人會議獎勵金計算表</b>（會議出席明細）、<b>全人會議獎勵金統計</b>（要填的檔，工作表名稱如「202602」）、<b>全院名單</b>（比對卡號用），系統自動分辨。
-            <br>下載的統計表下個月可以<b>直接再匯入</b>，搭配新的計算表繼續補下一個月。</p>
+          <p class="muted small">拖入 <b>全人會議出席人員明細</b>、<b>全人會議獎勵金統計</b>（要填的檔，工作表名稱如「202602」）、<b>全院名單</b>、<b>新進醫事人員</b>、<b>醫事學生實見習登錄</b>（.xls 亦可），系統自動分辨。
+            <br>下載的統計表下個月可以<b>直接再匯入</b>，搭配新的出席人員明細繼續產生。</p>
           <label id="mt-dropzone" class="dropzone">
             <input id="mt-file" type="file" multiple accept=".xlsx,.xls" hidden>
             <strong>拖曳檔案到這裡</strong>，或點擊選擇檔案
-            <span class="muted small">.xlsx</span>
+            <span class="muted small">.xlsx ・ .xls</span>
           </label>
           <div id="mt-status" class="status-list"></div>
           <div id="mt-settings" class="settings" hidden>
             <label>版面範本工作表 <select id="mt-template"></select></label>
-            <div><span class="muted small">要補的月份（統計表還沒有的）：</span><div id="mt-months" class="ac-months"></div></div>
+            <div><span class="muted small">要產生的月份（統計表已有的會整張重新產生）：</span><div id="mt-months" class="ac-months"></div></div>
           </div>
           <div class="info-box small">
             <b>計算方式</b>（依 1、2 月人工計算範本驗證）：同一卡號當月出席筆數＝參與會議數；<b>主治醫師</b> 300 元／次、<b>其他醫事人員</b> 100 元／次。<br>
             不列入：學生（見習、實習、PGY、住院醫師、進修醫師）、特約醫師（非本院）、行政人員（職類「其它」的助理、管理組員…）、
             <b>啟動者</b>（出席卡號＝啟動卡號；啟動醫師區維持空白，同 1、2 月）。<br>
             系統的「出席職類」常登錯（護理師登成醫師或其它），職類是 醫師／其它／復健治療師 時改依職稱判斷。
-            <span class="text-red">紅字</span>＝卡號不在全院名單。判斷有誤可在「出席明細」逐筆改身分別。<br>
+            <span class="text-red">紅字</span>（照常計費，H 欄備註原因）＝2026 年到職的新進醫事人員（期滿者除外，離職者照樣標示）、實見習期間涵蓋該月的學生、卡號不在全院名單。判斷有誤可在「出席明細」逐筆改身分別。<br>
             下載時同時產生<b>出席人員計算</b>對照表（格式同人工範本：「出席人員」明細加身分別欄、「主治醫師+其他醫事人員」篩選與 COUNTIFS 計數；依職稱改過的出席職類標黃底）。一個月一個檔，多個月打包成 zip。
           </div>
         </div>
