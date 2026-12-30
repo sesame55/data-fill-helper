@@ -1,7 +1,8 @@
 /*
  * 分頁：教學活動查核（教育訓練管理系統課程資料 → 每月查核統整表）
- * 匯入課程資料（.xlsx／.csv）＋ 統整表（.xlsx），選月份 → 以範本工作表複製新月份並自動判斷 V／X。
- * 下載的檔案可在下個月再匯入，繼續產生新月份（同名月份會整張重新產生）。
+ * 匯入課程資料（.xlsx／.csv）＋ 統整表（.xlsx）→ 以基礎範本（預設 1 月）的版面，
+ * 用課程資料重新計算到資料的最後一個月，自動判斷 V／X（統整表已有的月份會整張重新產生）。
+ * 下載的檔案可在下個月再匯入，搭配新的課程資料重算。
  * 所有資料只存在記憶體（state），清空、關閉分頁即消失。
  */
 (() => {
@@ -10,7 +11,7 @@
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const rocYm = (ym) => `${Number(ym.slice(0, 4)) - 1911}年${Number(ym.slice(5, 7))}月`;
 
-  const emptyState = () => ({ courses: null, book: null, months: new Set(), template: '', templateManual: false, plans: [], view: '', busy: [] });
+  const emptyState = () => ({ courses: null, book: null, months: new Set(), template: '', plans: [], view: '', busy: [] });
   let state = emptyState();
 
   const dropzone = $('ac-dropzone');
@@ -39,7 +40,7 @@
         if (sheets.length) {
           if (/\.csv$/i.test(f.name)) throw new Error('統整表請用 .xlsx');
           state.book = { name: f.name, buffer, sheets };
-          state.months = new Set(); state.template = ''; state.templateManual = false;
+          state.months = new Set(); state.template = '';
         } else {
           const ws = wb.Sheets[wb.SheetNames[0]];
           const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: null });
@@ -64,20 +65,14 @@
     renderStatus();
   }
 
-  /** 預設：勾選統整表最後一個月之後、課程資料內有的月份；範本＝統整表最後一張 */
+  /** 預設：基礎範本＝統整表最早的一張（1 月）；月份＝範本月份起，到課程資料的最後一個月 */
   function defaultChoices() {
     if (!state.courses || !state.book) return;
-    const lastYm = state.book.sheets[state.book.sheets.length - 1].ym;
-    if (!state.months.size) state.courses.index.months.filter((ym) => ym > lastYm).forEach((ym) => state.months.add(ym));
-    if (!state.template) pickTemplate();
-  }
-  /** 範本：要產生的最早月份之前、最近的一張；都沒有就用最後一張 */
-  function pickTemplate() {
-    if (state.templateManual && state.template) return;
-    const sheets = state.book.sheets;
-    const first = [...state.months].sort()[0];
-    const before = first ? sheets.filter((s) => s.ym < first) : sheets;
-    state.template = (before[before.length - 1] || sheets[sheets.length - 1]).name;
+    if (!state.template) state.template = state.book.sheets[0].name;
+    if (!state.months.size) {
+      const from = state.book.sheets.find((s) => s.name === state.template).ym;
+      state.courses.index.months.filter((ym) => ym >= from).forEach((ym) => state.months.add(ym));
+    }
   }
 
   function recompute() {
@@ -86,7 +81,7 @@
       const tpl = state.book.sheets.find((s) => s.name === state.template);
       const notes = A.collectCondNotes(state.book.sheets);
       state.plans = [...state.months].sort().map((ym) =>
-        A.planMonth({ grid: tpl.grid, lastRow: tpl.lastRow, ym, index: state.courses.index, condNotes: notes }));
+        A.planMonth({ tpl, sheets: state.book.sheets, ym, index: state.courses.index, condNotes: notes }));
       if (!state.plans.some((p) => p.ym === state.view)) state.view = state.plans[state.plans.length - 1].ym;
     }
     renderStatus();
@@ -119,11 +114,12 @@
 
   function cellHtml(cell) {
     const v = esc(cell.value);
+    const was = cell.changed ? `<div class="ac-was">原 ${esc(cell.prev[0])}</div>` : '';
     switch (cell.kind) {
-      case 'V': return `<td class="ac-v">V</td>`;
-      case 'X': return `<td class="ac-x">X</td>`;
-      case 'xflag': case 'flag': return `<td class="ac-flag" title="${v}">${v}</td>`;
-      default: return `<td class="muted small">${v}</td>`;
+      case 'V': return `<td class="ac-v">V${was}</td>`;
+      case 'X': return `<td class="ac-x">X${was}</td>`;
+      case 'xflag': case 'flag': return `<td class="ac-flag" title="${v}">${v}${was}</td>`;
+      default: return `<td class="muted small">${v}${was}</td>`;
     }
   }
 
@@ -139,9 +135,14 @@
     $('ac-stats').innerHTML = `
       <div class="stat"><span>查核科別</span><b>${p.rows.length}</b></div>
       <div class="stat"><span>有未完成（I 欄 V）</span><b class="${nx ? 'text-red' : ''}">${nx}</b></div>
-      <div class="stat"><span>待人工確認（黃底）</span><b class="${nflag ? 'text-red' : ''}">${nflag}</b></div>`;
+      <div class="stat"><span>待人工確認（黃底）</span><b class="${nflag ? 'text-red' : ''}">${nflag}</b></div>
+      ${p.own ? `<div class="stat"><span>與原表不同的格子</span><b>${p.changed}</b></div>` : ''}`;
     const warns = [];
+    if (p.own && p.changed) warns.push(`統整表原本就有「${p.sheetName}」，下載檔會用重算結果取代，有 ${p.changed} 格與原表不同（表格內以「原 X／V」標示）。要保留原內容請取消勾選這個月。`);
     if (p.unmatched.length) warns.push(`系統找不到這些科別（已標「?待確認」）：${p.unmatched.join('、')}`);
+    const regs = (st) => p.registrars.filter((r) => r.status === st).map((r) => r.label).join('、');
+    if (regs('updated')) warns.push(`登錄人已依課程資料最新登錄者更新：${regs('updated')}`);
+    if (regs('check')) warns.push(`登錄人與課程資料不一致、未自動更改，請確認：${regs('check')}`);
     const lastReg = state.courses.records.reduce((m, r) => (r.reg > m ? r.reg : m), '');
     if (lastReg) warns.push(`課程資料最後登錄時間 ${lastReg.slice(0, 4)}/${lastReg.slice(4, 6)}/${lastReg.slice(6, 8)}；之後才補登的不會算進來。`);
     $('ac-warnings').innerHTML = warns.map((w) => `<div class="warn">⚠ ${esc(w)}</div>`).join('');
@@ -154,11 +155,10 @@
         <td class="${r.I === 'V' ? 'ac-ion' : r.I === '?' ? 'ac-flag' : ''}">${esc(r.I)}</td><td class="num">${r.nrel}</td></tr>`).join('');
   }
 
-  $('ac-template').addEventListener('change', (e) => { state.template = e.target.value; state.templateManual = true; recompute(); });
+  $('ac-template').addEventListener('change', (e) => { state.template = e.target.value; recompute(); });
   $('ac-months').addEventListener('change', (e) => {
     if (e.target.type !== 'checkbox') return;
     if (e.target.checked) state.months.add(e.target.value); else state.months.delete(e.target.value);
-    pickTemplate();
     recompute();
   });
   $('ac-view').addEventListener('change', (e) => { state.view = e.target.value; renderResult(); });

@@ -77,7 +77,7 @@
           <button class="feature-card" data-goto="activity">
             <span class="card-tag">可使用</span>
             <h3>教學活動查核</h3>
-            <p>教育訓練管理系統<b>課程資料</b> ＋ 統整表：依上月格式產生新月份，自動判斷各科晨會、研討會、M&amp;M、教學門診、住診、跨領域會議 V／X。</p>
+            <p>教育訓練管理系統<b>課程資料</b> ＋ 統整表：以 1 月為範本重算到最後一個月，自動判斷各科晨會、研討會、M&amp;M、教學門診、住診、跨領域會議 V／X。</p>
           </button>
           <button class="feature-card" data-goto="meeting">
             <span class="card-tag">可使用</span>
@@ -400,7 +400,7 @@
         <div class="step">
           <h3>① 匯入檔案</h3>
           <p class="muted small">拖入 <b>課程資料</b>（教育訓練管理系統匯出的 .xlsx 或 .csv，可含多個月）與 <b>統整表</b>（每月查核教育訓練管理系統晨會等教學活動 .xlsx，工作表名稱如「115查9月」），系統自動分辨。
-            <br>下載的檔案下個月可以<b>直接再匯入</b>，搭配新的課程資料繼續產生下一個月。</p>
+            <br>預設以 <b>1 月</b>工作表為基礎範本，用課程資料重新計算到最後一個月；補登的課程會一起更新。下載的檔案下個月可以<b>直接再匯入</b>重算。</p>
           <label id="ac-dropzone" class="dropzone">
             <input id="ac-file" type="file" multiple accept=".xlsx,.csv" hidden>
             <strong>拖曳檔案到這裡</strong>，或點擊選擇檔案
@@ -408,15 +408,17 @@
           </label>
           <div id="ac-status" class="status-list"></div>
           <div id="ac-settings" class="settings" hidden>
-            <label>範本工作表 <select id="ac-template"></select></label>
+            <label>基礎範本 <select id="ac-template"></select></label>
             <div><span class="muted small">要產生的月份：</span><div id="ac-months" class="ac-months"></div></div>
           </div>
           <div class="info-box small">
-            <b>判斷方式</b>（依 8、9 月人工查核結果驗證）：依課程類別與課程名稱關鍵字判斷六項，例如課名含「晨會」算晨會、含「住診」算住診教學、
-            含「聯合／多專科／跨領域／團隊」算跨領域會議；內科部代登的「GI／CV／NEPH…教學門診」歸回各科；傳醫科會診＝住診。<br>
-            範本格子是「(該部科無此項)」「－」或文字的照抄；「X(有…才…)」當月有資料改 V，否則保留原文字。<br>
-            <span class="ac-legend ac-flag">黃底</span>＝需人工確認：該科當月相關登錄 ≤ 3 筆（可能尚未補登），或只有課名疑似符合。
-            有 X 的科別在 I 欄「本月有未完成的」標紅底 V，並依原表的篩選只顯示這些科別。
+            <b>判斷方式</b>（依 1～9 月人工查核結果驗證）：依課程類別與課程名稱關鍵字判斷六項，例如課名含「晨會」算晨會、含「住診」算住診教學、
+            含「聯合／多專科／跨領域／團隊」算跨領域會議；內科部代登的「GI／CV／NEPH…教學門診」、外科部代登的「CRS／GS／NS…-72診教學門診」歸回各科；
+            傳醫科會診＝住診；急診固定分成外傷醫學科、急診醫學科兩列。<br>
+            版面用基礎範本；科別列、主管、備註用最新的分頁，登錄人再依課程資料最新登錄者更新。
+            標過「(該部科無此項)」的項目無需登錄，沒有資料不算未完成（口醫部併發症及死亡：有登錄才填 V）。格子是「(該部科無此項)」「－」或文字的照抄；「X(有…才…)」當月有資料改 V，否則保留原文字。<br>
+            <span class="ac-legend ac-flag">黃底</span>＝需人工確認：該科當月相關登錄 ≤ 3 筆（可能尚未補登）、只有課名疑似符合，或原表填 V 但課程資料查無登錄。
+            有 X 的科別在 I 欄「本月有未完成的」標 V，並依原表的篩選只顯示這些科別。
           </div>
         </div>
 
