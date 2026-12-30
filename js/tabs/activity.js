@@ -170,7 +170,7 @@
     const btn = $('ac-download');
     btn.disabled = true;
     try {
-      const res = await A.buildWorkbook(state.book.buffer, state.template, state.plans, { JSZip: window.JSZip, DOMParser, XMLSerializer });
+      const res = await A.buildWorkbook(state.book.buffer, state.template, state.plans, state.book.sheets, { JSZip: window.JSZip, DOMParser, XMLSerializer });
       const url = URL.createObjectURL(new Blob([res.data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
       const a = document.createElement('a');
       a.href = url;

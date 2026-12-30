@@ -27,6 +27,7 @@
  *    平常每月就很少登錄的單位（各月中位數 ≤ 3 筆）不加註。
  *  - I 欄「本月有未完成的」：有 X → 紅字 V（A 欄填單位代碼）；只有待確認 → ?；否則空白。
  *  - 範本有篩選（I 欄非空白才顯示），新工作表依新的 I 欄重設隱藏列。
+ *  - 最後附一張「未完成彙總」：各月有 X 的科別、打 X 的項目與登錄人等資料，依月份分段；每次下載都重新整理。
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
@@ -189,6 +190,7 @@
   const isXNote = (v) => /^X\(/.test(norm(v)) && !/^X\(本月系統/.test(norm(v));
   const isCondNote = (v) => isXNote(v) && /才/.test(str(v));      // X(有…才…)：每個月都適用
   const isNoNeed = (v) => /無此項/.test(str(v));                 // (該部科無此項)＝無需登錄
+  const CONTACT_COLS = ['K', 'L', 'M', 'N'];                    // 登錄人、教學主治、部主任、備註
   const TEXT_COLS = ['B', 'J', 'K', 'L', 'M', 'N'];
 
   /** 科別所在列（拆列後的新科別在舊分頁找不到時，對應到拆列前的那一列） */
@@ -320,7 +322,7 @@
       const chronic = rare === null ? COLS.every((c) => /^X/.test(norm(g[c]))) : rare;
       if (!unit) unmatched.push(label);
       let anyX = false; let anyQ = false;
-      const out = { row: r, label, unit, nrel, cells: {} };
+      const out = { row: r, label, unit, nrel, cells: {}, contact: CONTACT_COLS.map((c) => str(g[c])) };
       COLS.forEach((col, i) => {
         const tv = str(g[col]);
         const nn = noNeed[`${label}|${col}`];
@@ -418,6 +420,64 @@
     return notes;
   }
 
+  // ---------- 未完成彙總 ----------
+  const SUMMARY_SHEET = '未完成彙總';
+  /**
+   * 各月有 X 的科別與項目。這次重算的月份取 plans，其餘取統整表現有內容。
+   * 「X(有…才…)」等有條件的註記不算未完成，與 I 欄「本月有未完成的」一致。
+   * @returns [{ ym, rows: [{ label, items: [項目名稱], low, contact: [登錄人, 教學主治, 部主任, 備註] }] }]
+   */
+  function summarize(plans, sheets) {
+    const pick = (label, valueOf, contact) => {
+      const xs = COLS.map((c, i) => ({ v: norm(valueOf(c)), i })).filter(({ v }) => /^X/.test(v) && !isXNote(v));
+      return xs.length ? { label, items: xs.map(({ i }) => ITEM_LABEL[i]), low: xs.some(({ v }) => /本月系統/.test(v)), contact } : null;
+    };
+    const months = new Map();
+    sheets.forEach((s) => {
+      const rows = [];
+      for (let r = 4; r <= s.lastRow; r += 1) {
+        const g = s.grid[r] || {};
+        if (str(g.B)) rows.push(pick(str(g.B), (c) => g[c], CONTACT_COLS.map((c) => str(g[c]))));
+      }
+      months.set(s.ym, rows);
+    });
+    plans.forEach((p) => months.set(p.ym, p.rows.map((r) => pick(r.label, (c) => r.cells[c].value, r.contact))));
+    return [...months].sort((a, b) => a[0].localeCompare(b[0])).map(([ym, rows]) => ({ ym, rows: rows.filter(Boolean) }));
+  }
+
+  const xmlEsc = (v) => str(v).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  /** 彙總分頁的 XML；st＝樣式索引 { title, note, head, band, center, left, item, itemLow } */
+  function summaryXml(months, st) {
+    const HEAD = ['月份', '科別', '打X的項目', '項數', '登錄人', '教學主治', '部主任', '備註'];
+    const WIDTH = [7, 15, 52, 6, 20, 14, 12, 30];
+    const L = 'ABCDEFGH';
+    let r = 0; const rows = []; const merges = [];
+    const cell = (c, v, s) => (v === '' ? `<c r="${L[c]}${r}" s="${s}"/>`
+      : typeof v === 'number' ? `<c r="${L[c]}${r}" s="${s}"><v>${v}</v></c>`
+        : `<c r="${L[c]}${r}" s="${s}" t="inlineStr"><is><t xml:space="preserve">${xmlEsc(v)}</t></is></c>`);
+    const add = (vals, styles, ht) => {
+      r += 1;
+      rows.push(`<row r="${r}"${ht ? ` ht="${ht}" customHeight="1"` : ''}>${vals.map((v, c) => cell(c, v, styles[c] ?? styles[0])).join('')}</row>`);
+    };
+    const full = (v, s, ht) => { add([v, '', '', '', '', '', '', ''], [s], ht); merges.push(`A${r}:H${r}`); };
+    const range = months.length ? `${rocYear(months[0].ym)}年${monthNum(months[0].ym)}月～${rocYear(months[months.length - 1].ym)}年${monthNum(months[months.length - 1].ym)}月` : '';
+    full(`${range}　未完成（打X）科別與項目`, st.title, 27);
+    full('依各月分頁整理。黃底＝該科當月相關登錄 3 筆以下，可能尚未補登。「X(有個案才召開)」這類有條件的不列入。', st.note, 18);
+    add(HEAD, [st.head], 21);
+    months.forEach((m) => {
+      const n = m.rows.reduce((a, x) => a + x.items.length, 0);
+      full(`${rocYear(m.ym)}年${monthNum(m.ym)}月　${m.rows.length ? `${m.rows.length} 科、${n} 項` : '沒有打X的科別'}`, st.band, 21);
+      m.rows.forEach((x) => add([`${monthNum(m.ym)}月`, x.label, x.items.join('、'), x.items.length, ...x.contact],
+        [st.center, st.center, x.low ? st.itemLow : st.item, st.center, st.left, st.left, st.left, st.left]));
+    });
+    return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="${NS}"><sheetPr><tabColor rgb="FFFF0000"/><pageSetUpPr fitToPage="1"/></sheetPr><dimension ref="A1:H${r}"/>`
+      + '<sheetViews><sheetView tabSelected="1" workbookViewId="0"><pane ySplit="3" topLeftCell="A4" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="A4" sqref="A4"/></sheetView></sheetViews>'
+      + `<sheetFormatPr defaultRowHeight="16.5"/><cols>${WIDTH.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols>`
+      + `<sheetData>${rows.join('')}</sheetData><mergeCells count="${merges.length}">${merges.map((m) => `<mergeCell ref="${m}"/>`).join('')}</mergeCells>`
+      + '<pageMargins left="0.4" right="0.4" top="0.5" bottom="0.5" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="landscape" fitToHeight="0"/></worksheet>';
+  }
+
   // ---------- 寫出 xlsx：複製範本工作表 XML（格式、註解、篩選、列印設定都保留） ----------
   const NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
   const NS_R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -440,10 +500,11 @@
   };
 
   /**
-   * buffer: 原統整表 ArrayBuffer；templateName: 範本工作表名稱；plans: planMonth() 的結果
+   * buffer: 原統整表 ArrayBuffer；templateName: 範本工作表名稱；plans: planMonth() 的結果（可為空，只更新彙總）
+   * sheets: readSummarySheets() 的結果（彙總分頁需要沒有重算的月份）
    * deps: { JSZip, DOMParser, XMLSerializer }
    */
-  async function buildWorkbook(buffer, templateName, plans, { JSZip, DOMParser, XMLSerializer }) {
+  async function buildWorkbook(buffer, templateName, plans, sheets, { JSZip, DOMParser, XMLSerializer }) {
     const zip = await JSZip.loadAsync(buffer);
     const parseStr = (s) => new DOMParser().parseFromString(s, 'application/xml');
     const parse = async (p) => parseStr(await zip.file(p).async('string'));
@@ -576,11 +637,60 @@
       if (/tabSelected="1"/.test(x)) zip.file(p, x.replace(/\s*tabSelected="1"/g, ''));
     }
 
+    // 舊的彙總分頁先移除（最後重新產生並放在最後面）；localSheetId 是順序編號，要跟著重排
+    const oldSummary = sheetEls().find((s) => s.getAttribute('name') === SUMMARY_SHEET);
+    if (oldSummary) {
+      const at = sheetEls().indexOf(oldSummary);
+      Array.from(wbDoc.getElementsByTagNameNS(NS, 'definedName')).filter((d) => d.hasAttribute('localSheetId')).forEach((d) => {
+        const n = Number(d.getAttribute('localSheetId'));
+        if (n === at) d.parentNode.removeChild(d); else if (n > at) d.setAttribute('localSheetId', String(n - 1));
+      });
+      const p = sheetPathOf(oldSummary);
+      const rel = relEls().find((x) => x.getAttribute('Id') === rid(oldSummary));
+      if (p) await removeSheetFiles(p);
+      if (rel) rel.parentNode.removeChild(rel);
+      oldSummary.parentNode.removeChild(oldSummary);
+    }
+
     const usedRids = new Set(relEls().map((r) => r.getAttribute('Id')));
     const newRid = () => { let n = 1; while (usedRids.has(`rId${n}`)) n += 1; usedRids.add(`rId${n}`); return `rId${n}`; };
     let maxSheetId = Math.max(0, ...sheetEls().map((s) => Number(s.getAttribute('sheetId') || 0)));
     const sheetsParent = wbDoc.getElementsByTagNameNS(NS, 'sheets')[0];
     const results = [];
+    const addSheetRel = (path) => {
+      const relId = newRid();
+      const rel = wbRels.createElementNS(NS_PR, 'Relationship');
+      rel.setAttribute('Id', relId);
+      rel.setAttribute('Type', 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet');
+      rel.setAttribute('Target', relPath('xl/', path));
+      wbRels.documentElement.appendChild(rel);
+      return relId;
+    };
+    const addSheetEl = (name, relId) => {
+      const el = wbDoc.createElementNS(NS, 'sheet');
+      el.setAttribute('name', name);
+      maxSheetId += 1;
+      el.setAttribute('sheetId', String(maxSheetId));
+      el.setAttributeNS(NS_R, 'r:id', relId);
+      sheetsParent.appendChild(el);
+    };
+    const setDefinedName = (name, sheetIndex, value, hidden) => {
+      let dn = wbDoc.getElementsByTagNameNS(NS, 'definedNames')[0];
+      if (!dn) {
+        dn = wbDoc.createElementNS(NS, 'definedNames');
+        wbDoc.documentElement.insertBefore(dn, sheetsParent.nextSibling);
+      }
+      let d = Array.from(dn.getElementsByTagNameNS(NS, 'definedName')).find((x) =>
+        x.getAttribute('name') === name && x.getAttribute('localSheetId') === String(sheetIndex));
+      if (!d) {
+        d = wbDoc.createElementNS(NS, 'definedName');
+        d.setAttribute('name', name); d.setAttribute('localSheetId', String(sheetIndex));
+        if (hidden) d.setAttribute('hidden', '1');
+        dn.appendChild(d);
+      }
+      while (d.firstChild) d.removeChild(d.firstChild);
+      d.appendChild(wbDoc.createTextNode(value));
+    };
 
     for (const plan of [...plans].sort((a, b) => a.ym.localeCompare(b.ym))) {
       // ① 新的工作表檔案（複製範本）與其關聯檔（註解、列印設定…）
@@ -665,12 +775,7 @@
       zip.file(path, ser(doc));
 
       // ④ 掛到活頁簿：同名工作表已存在 → 換成新內容；否則加在最後
-      const relId = newRid();
-      const rel = wbRels.createElementNS(NS_PR, 'Relationship');
-      rel.setAttribute('Id', relId);
-      rel.setAttribute('Type', 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet');
-      rel.setAttribute('Target', relPath('xl/', path));
-      wbRels.documentElement.appendChild(rel);
+      const relId = addSheetRel(path);
       const existing = sheetEls().find((s) => s.getAttribute('name') === plan.sheetName);
       let sheetIndex;
       if (existing) {
@@ -681,42 +786,55 @@
         existing.setAttributeNS(NS_R, 'r:id', relId);
         sheetIndex = sheetEls().indexOf(existing);
       } else {
-        const el = wbDoc.createElementNS(NS, 'sheet');
-        el.setAttribute('name', plan.sheetName);
-        maxSheetId += 1;
-        el.setAttribute('sheetId', String(maxSheetId));
-        el.setAttributeNS(NS_R, 'r:id', relId);
-        sheetsParent.appendChild(el);
+        addSheetEl(plan.sheetName, relId);
         sheetIndex = sheetEls().length - 1;
       }
       // 篩選範圍名稱（_FilterDatabase）
       const af = doc.getElementsByTagNameNS(NS, 'autoFilter')[0];
       if (af) {
         const ref = af.getAttribute('ref').split(':').map((x) => x.replace(/([A-Z]+)(\d+)/, '$$$1$$$2')).join(':');
-        let dn = wbDoc.getElementsByTagNameNS(NS, 'definedNames')[0];
-        if (!dn) {
-          dn = wbDoc.createElementNS(NS, 'definedNames');
-          wbDoc.documentElement.insertBefore(dn, sheetsParent.nextSibling);
-        }
-        let d = Array.from(dn.getElementsByTagNameNS(NS, 'definedName')).find((x) =>
-          x.getAttribute('name') === '_xlnm._FilterDatabase' && x.getAttribute('localSheetId') === String(sheetIndex));
-        if (!d) {
-          d = wbDoc.createElementNS(NS, 'definedName');
-          d.setAttribute('name', '_xlnm._FilterDatabase'); d.setAttribute('localSheetId', String(sheetIndex)); d.setAttribute('hidden', '1');
-          dn.appendChild(d);
-        }
-        while (d.firstChild) d.removeChild(d.firstChild);
-        d.appendChild(wbDoc.createTextNode(`'${plan.sheetName}'!${ref}`));
+        setDefinedName('_xlnm._FilterDatabase', sheetIndex, `'${plan.sheetName}'!${ref}`, true);
       }
       results.push({ name: plan.sheetName, path, sheetIndex, replaced: !!existing });
     }
 
-    // ⑤ 開檔時停在最後產生的工作表
-    const last = results[results.length - 1];
-    if (last) {
+    // ⑤ 未完成彙總：放在最後一張，開檔時停在這裡
+    {
+      const base = Array.from(parseStr(tplXml).getElementsByTagNameNS(NS, 'c')).find((c) => c.getAttribute('r') === 'C4');
+      const s0 = base?.getAttribute('s') || '0';       // 範本判斷格的樣式：字型、細框線、置中換行
+      const make = ({ align, bold, size, ...v }) => {
+        const id = variant(s0, { font: v.font ?? null, fill: v.fill ?? null }, '0');
+        const cellXfs = tag('cellXfs'); const fonts = tag('fonts');
+        const xfs = Array.from(cellXfs.getElementsByTagNameNS(NS, 'xf'));
+        const xf = xfs[id].cloneNode(true);
+        if (bold || size) {
+          const list = Array.from(fonts.getElementsByTagNameNS(NS, 'font'));
+          const f = list[Number(xf.getAttribute('fontId'))].cloneNode(true);
+          if (bold && !f.getElementsByTagNameNS(NS, 'b')[0]) f.insertBefore(styles.createElementNS(NS, 'b'), f.firstChild);
+          if (size) f.getElementsByTagNameNS(NS, 'sz')[0]?.setAttribute('val', String(size));
+          fonts.appendChild(f); fonts.setAttribute('count', String(list.length + 1));
+          xf.setAttribute('fontId', String(list.length));
+        }
+        let al = xf.getElementsByTagNameNS(NS, 'alignment')[0];
+        if (!al) { al = styles.createElementNS(NS, 'alignment'); xf.insertBefore(al, xf.firstChild); }
+        al.setAttribute('horizontal', align || 'center'); al.setAttribute('vertical', 'center'); al.setAttribute('wrapText', '1');
+        xf.setAttribute('applyAlignment', '1');
+        cellXfs.appendChild(xf); cellXfs.setAttribute('count', String(xfs.length + 1));
+        return xfs.length;
+      };
+      const st = {
+        title: make({ bold: true, size: 14 }), note: make({ align: 'left' }), head: make({ bold: true, fill: 'FFD9D9D9' }),
+        band: make({ bold: true, size: 11, align: 'left', fill: 'FFD8E4BC' }), center: make({}), left: make({ align: 'left' }),
+        item: make({ align: 'left', font: RED }), itemLow: make({ align: 'left', font: RED, fill: YELLOW }),
+      };
+      const path = uniquePath('xl/worksheets/sheet1.xml');
+      zip.file(path, summaryXml(summarize(plans, sheets), st));
+      addOverride(path, 'application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml');
+      addSheetEl(SUMMARY_SHEET, addSheetRel(path));
+      const at = sheetEls().length - 1;
+      setDefinedName('_xlnm.Print_Titles', at, `'${SUMMARY_SHEET}'!$1:$3`, false);
       const view = wbDoc.getElementsByTagNameNS(NS, 'workbookView')[0];
-      if (view) view.setAttribute('activeTab', String(last.sheetIndex));
-      zip.file(last.path, (await zip.file(last.path).async('string')).replace(/<sheetView /, '<sheetView tabSelected="1" '));
+      if (view) view.setAttribute('activeTab', String(at));
     }
 
     zip.file('xl/workbook.xml', ser(wbDoc));
@@ -729,6 +847,6 @@
   return {
     COLS, ITEM_LABEL, UNIT_ALIAS, IM_PREFIX, SURG_PREFIX,
     isoDate, isCourseHeader, parseCourses, classify, buildIndex, resolveUnit,
-    sheetYm, sheetNameFor, readSummarySheets, effectiveSheet, planMonth, collectCondNotes, buildWorkbook,
+    sheetYm, sheetNameFor, readSummarySheets, effectiveSheet, planMonth, collectCondNotes, summarize, buildWorkbook,
   };
 });
