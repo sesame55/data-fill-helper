@@ -27,7 +27,7 @@
  *    平常每月就很少登錄的單位（各月中位數 ≤ 3 筆）不加註。
  *  - I 欄「本月有未完成的」：有 X → 紅字 V（A 欄填單位代碼）；只有待確認 → ?；否則空白。
  *  - 範本有篩選（I 欄非空白才顯示），新工作表依新的 I 欄重設隱藏列。
- *  - 最後附一張「未完成彙總」：各月有 X 的科別、打 X 的項目與登錄人等資料，依月份分段；每次下載都重新整理。
+ *  - 最後附一張「未完成彙總」：各月有 X 的科別，欄位同各月分頁、最前面加「月份」，可直接篩選排序；每次下載都重新整理。
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
@@ -423,58 +423,65 @@
   // ---------- 未完成彙總 ----------
   const SUMMARY_SHEET = '未完成彙總';
   /**
-   * 各月有 X 的科別與項目。這次重算的月份取 plans，其餘取統整表現有內容。
+   * 各月有 X 的科別。這次重算的月份取 plans，其餘取統整表現有內容。
    * 「X(有…才…)」等有條件的註記不算未完成，與 I 欄「本月有未完成的」一致。
-   * @returns [{ ym, rows: [{ label, items: [項目名稱], low, contact: [登錄人, 教學主治, 部主任, 備註] }] }]
+   * @returns [{ ym, rows: [{ label, cells: [六個項目的值], contact: [登錄人, 教學主治, 部主任, 備註] }] }]
    */
   function summarize(plans, sheets) {
-    const pick = (label, valueOf, contact) => {
-      const xs = COLS.map((c, i) => ({ v: norm(valueOf(c)), i })).filter(({ v }) => /^X/.test(v) && !isXNote(v));
-      return xs.length ? { label, items: xs.map(({ i }) => ITEM_LABEL[i]), low: xs.some(({ v }) => /本月系統/.test(v)), contact } : null;
-    };
+    const pick = (label, cells, contact) => (cells.some((v) => /^X/.test(norm(v)) && !isXNote(v)) ? { label, cells: cells.map(str), contact } : null);
     const months = new Map();
     sheets.forEach((s) => {
       const rows = [];
       for (let r = 4; r <= s.lastRow; r += 1) {
         const g = s.grid[r] || {};
-        if (str(g.B)) rows.push(pick(str(g.B), (c) => g[c], CONTACT_COLS.map((c) => str(g[c]))));
+        if (str(g.B)) rows.push(pick(str(g.B), COLS.map((c) => g[c]), CONTACT_COLS.map((c) => str(g[c]))));
       }
       months.set(s.ym, rows);
     });
-    plans.forEach((p) => months.set(p.ym, p.rows.map((r) => pick(r.label, (c) => r.cells[c].value, r.contact))));
+    plans.forEach((p) => months.set(p.ym, p.rows.map((r) => pick(r.label, COLS.map((c) => r.cells[c].value), r.contact))));
     return [...months].sort((a, b) => a[0].localeCompare(b[0])).map(([ym, rows]) => ({ ym, rows: rows.filter(Boolean) }));
   }
 
   const xmlEsc = (v) => str(v).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  /** 彙總分頁的 XML；st＝樣式索引 { title, note, head, band, center, left, item, itemLow } */
-  function summaryXml(months, st) {
-    const HEAD = ['月份', '科別', '打X的項目', '項數', '登錄人', '教學主治', '部主任', '備註'];
-    const WIDTH = [7, 15, 52, 6, 20, 14, 12, 30];
-    const L = 'ABCDEFGH';
-    let r = 0; const rows = []; const merges = [];
-    const cell = (c, v, s) => (v === '' ? `<c r="${L[c]}${r}" s="${s}"/>`
-      : typeof v === 'number' ? `<c r="${L[c]}${r}" s="${s}"><v>${v}</v></c>`
-        : `<c r="${L[c]}${r}" s="${s}" t="inlineStr"><is><t xml:space="preserve">${xmlEsc(v)}</t></is></c>`);
-    const add = (vals, styles, ht) => {
-      r += 1;
-      rows.push(`<row r="${r}"${ht ? ` ht="${ht}" customHeight="1"` : ''}>${vals.map((v, c) => cell(c, v, styles[c] ?? styles[0])).join('')}</row>`);
-    };
-    const full = (v, s, ht) => { add([v, '', '', '', '', '', '', ''], [s], ht); merges.push(`A${r}:H${r}`); };
-    const range = months.length ? `${rocYear(months[0].ym)}年${monthNum(months[0].ym)}月～${rocYear(months[months.length - 1].ym)}年${monthNum(months[months.length - 1].ym)}月` : '';
-    full(`${range}　未完成（打X）科別與項目`, st.title, 27);
-    full('依各月分頁整理。黃底＝該科當月相關登錄 3 筆以下，可能尚未補登。「X(有個案才召開)」這類有條件的不列入。', st.note, 18);
-    add(HEAD, [st.head], 21);
-    months.forEach((m) => {
-      const n = m.rows.reduce((a, x) => a + x.items.length, 0);
-      full(`${rocYear(m.ym)}年${monthNum(m.ym)}月　${m.rows.length ? `${m.rows.length} 科、${n} 項` : '沒有打X的科別'}`, st.band, 21);
-      m.rows.forEach((x) => add([`${monthNum(m.ym)}月`, x.label, x.items.join('、'), x.items.length, ...x.contact],
-        [st.center, st.center, x.low ? st.itemLow : st.item, st.center, st.left, st.left, st.left, st.left]));
-    });
+  /**
+   * 彙總分頁的 XML：一列一筆、沒有合併儲存格，第 2 列是表頭（含篩選鈕）。
+   * 判斷格只留 X／?待確認 等短字（說明在各月分頁），篩選「X」才不會漏；月份存數字，才會排成 1、2…12 月。
+   * head＝13 欄表頭文字；st＝樣式索引 { title, head: [13 欄], month, center, left, v, x, low, flag（以項目欄 C～H 為鍵）, unfinished }
+   */
+  function summaryXml(months, head, st) {
+    const years = new Set(months.map((m) => rocYear(m.ym)));
+    const items = [];
+    months.forEach((m) => m.rows.forEach((x) => {
+      const cells = x.cells.map((v, i) => {
+        const n = norm(v); const c = COLS[i];
+        if (/^\?/.test(n)) return ['?待確認', st.flag[c]];
+        if (/^X/.test(n) && !isXNote(v)) return ['X', /本月系統/.test(n) ? st.low[c] : st.x[c]];
+        return [v, st.v[c]];
+      });
+      items.push([[years.size > 1 ? rocYear(m.ym) * 100 + monthNum(m.ym) : monthNum(m.ym), st.month], [x.label, st.center], ...cells, ['V', st.unfinished],
+        ...x.contact.map((v) => [v, st.left])]);
+    }));
+    // 欄寬依內容放大；所有列同高，排序後才不會有字被切掉
+    const units = (t) => [...t].reduce((a, ch) => a + (ch.charCodeAt(0) < 256 ? 1 : 1.7), 1.5);
+    const MIN = [8, 13, 10, 13, 14, 18, 12, 14, 11, 14, 11, 11, 20];
+    const width = MIN.map((w, i) => Math.min(i === 12 ? 45 : 22, Math.max(w, ...items.map((r) => Math.max(...str(r[i][0]).split('\n').map(units))))));
+    const lines = Math.max(1, ...items.map((r) => Math.max(...r.map(([v], i) => str(v).split('\n').reduce((a, t) => a + Math.ceil(units(t) / width[i]), 0)))));
+    const col = (i) => String.fromCharCode(65 + i);
+    const cell = (r, i, v, s) => (v === '' ? `<c r="${col(i)}${r}" s="${s}"/>`
+      : typeof v === 'number' ? `<c r="${col(i)}${r}" s="${s}"><v>${v}</v></c>`
+        : `<c r="${col(i)}${r}" s="${s}" t="inlineStr"><is><t xml:space="preserve">${xmlEsc(v)}</t></is></c>`);
+    const row = (r, ht, cells) => `<row r="${r}" ht="${ht}" customHeight="1">${cells.map(([v, s], i) => cell(r, i, v, s)).join('')}</row>`;
+    const name = (m) => `${rocYear(m.ym)}年${monthNum(m.ym)}月`;
+    const none = months.filter((m) => !m.rows.length).map(name);
+    const title = `${months.length ? `${name(months[0])}～${name(months[months.length - 1])}　` : ''}有未完成（X）的科別`
+      + `　※黃底 X＝該科當月相關登錄 ${LOW_COUNT} 筆以下，可能尚未補登；?待確認＝原因見該月分頁${none.length ? `　※沒有 X 的月份：${none.join('、')}` : ''}`;
+    const last = items.length + 2;
     return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<worksheet xmlns="${NS}"><sheetPr><tabColor rgb="FFFF0000"/><pageSetUpPr fitToPage="1"/></sheetPr><dimension ref="A1:H${r}"/>`
-      + '<sheetViews><sheetView tabSelected="1" workbookViewId="0"><pane ySplit="3" topLeftCell="A4" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="A4" sqref="A4"/></sheetView></sheetViews>'
-      + `<sheetFormatPr defaultRowHeight="16.5"/><cols>${WIDTH.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols>`
-      + `<sheetData>${rows.join('')}</sheetData><mergeCells count="${merges.length}">${merges.map((m) => `<mergeCell ref="${m}"/>`).join('')}</mergeCells>`
+<worksheet xmlns="${NS}"><sheetPr><tabColor rgb="FFFF0000"/><pageSetUpPr fitToPage="1"/></sheetPr><dimension ref="A1:M${last}"/>`
+      + '<sheetViews><sheetView tabSelected="1" workbookViewId="0"><pane xSplit="2" ySplit="2" topLeftCell="C3" activePane="bottomRight" state="frozen"/><selection pane="topRight"/><selection pane="bottomLeft"/><selection pane="bottomRight" activeCell="C3" sqref="C3"/></sheetView></sheetViews>'
+      + `<sheetFormatPr defaultRowHeight="16.5"/><cols>${width.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w.toFixed(1)}" customWidth="1"/>`).join('')}</cols>`
+      + `<sheetData>${row(1, 24, [[title, st.title]])}${row(2, 60, head.map((t, i) => [t, st.head[i]]))}${items.map((x, i) => row(i + 3, Math.max(20, lines * 14 + 4), x)).join('')}</sheetData>`
+      + `<autoFilter ref="A2:M${last}"/>`
       + '<pageMargins left="0.4" right="0.4" top="0.5" bottom="0.5" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="landscape" fitToHeight="0"/></worksheet>';
   }
 
@@ -800,39 +807,57 @@
 
     // ⑤ 未完成彙總：放在最後一張，開檔時停在這裡
     {
-      const base = Array.from(parseStr(tplXml).getElementsByTagNameNS(NS, 'c')).find((c) => c.getAttribute('r') === 'C4');
-      const s0 = base?.getAttribute('s') || '0';       // 範本判斷格的樣式：字型、細框線、置中換行
-      const make = ({ align, bold, size, ...v }) => {
-        const id = variant(s0, { font: v.font ?? null, fill: v.fill ?? null }, '0');
-        const cellXfs = tag('cellXfs'); const fonts = tag('fonts');
-        const xfs = Array.from(cellXfs.getElementsByTagNameNS(NS, 'xf'));
-        const xf = xfs[id].cloneNode(true);
-        if (bold || size) {
-          const list = Array.from(fonts.getElementsByTagNameNS(NS, 'font'));
-          const f = list[Number(xf.getAttribute('fontId'))].cloneNode(true);
-          if (bold && !f.getElementsByTagNameNS(NS, 'b')[0]) f.insertBefore(styles.createElementNS(NS, 'b'), f.firstChild);
-          if (size) f.getElementsByTagNameNS(NS, 'sz')[0]?.setAttribute('val', String(size));
-          fonts.appendChild(f); fonts.setAttribute('count', String(list.length + 1));
-          xf.setAttribute('fontId', String(list.length));
-        }
+      const sOf = {};                                  // 範本各格的樣式索引
+      Array.from(parseStr(tplXml).getElementsByTagNameNS(NS, 'c')).forEach((c) => { sOf[c.getAttribute('r')] = c.getAttribute('s') || '0'; });
+      const all = (name, sub) => Array.from(tag(name).getElementsByTagNameNS(NS, sub));
+      const append = (name, sub, el) => { tag(name).appendChild(el); const n = all(name, sub).length; tag(name).setAttribute('count', String(n)); return n - 1; };
+      /** 以範本判斷格（C4：字型、細框線、置中換行）為底做變化；col＝沿用該欄底色 */
+      const make = ({ col, font, fill, align = 'center', numFmt, title }) => {
+        const id = variant(sOf.C4 || '0', { font: font ?? null, fill: fill ?? null }, colFill[col] || '0');
+        const xf = all('cellXfs', 'xf')[id].cloneNode(true);
         let al = xf.getElementsByTagNameNS(NS, 'alignment')[0];
         if (!al) { al = styles.createElementNS(NS, 'alignment'); xf.insertBefore(al, xf.firstChild); }
-        al.setAttribute('horizontal', align || 'center'); al.setAttribute('vertical', 'center'); al.setAttribute('wrapText', '1');
+        al.setAttribute('horizontal', align); al.setAttribute('vertical', 'center'); al.setAttribute('wrapText', title ? '0' : '1');
         xf.setAttribute('applyAlignment', '1');
-        cellXfs.appendChild(xf); cellXfs.setAttribute('count', String(xfs.length + 1));
-        return xfs.length;
+        if (title) {
+          const f = all('fonts', 'font')[Number(xf.getAttribute('fontId'))].cloneNode(true);
+          if (!f.getElementsByTagNameNS(NS, 'b')[0]) f.insertBefore(styles.createElementNS(NS, 'b'), f.firstChild);
+          xf.setAttribute('fontId', String(append('fonts', 'font', f))); xf.setAttribute('borderId', '0');
+        }
+        if (numFmt) { xf.setAttribute('numFmtId', numFmt); xf.setAttribute('applyNumberFormat', '1'); }
+        return append('cellXfs', 'xf', xf);
       };
+      const months = summarize(plans, sheets);
+      const code = new Set(months.map((m) => rocYear(m.ym))).size > 1 ? '0"年"00"月"' : '0"月"';
+      const fmtId = () => {
+        if (!tag('numFmts')) styles.documentElement.insertBefore(styles.createElementNS(NS, 'numFmts'), styles.documentElement.firstChild);
+        const list = all('numFmts', 'numFmt');
+        const same = list.find((x) => x.getAttribute('formatCode') === code);
+        if (same) return same.getAttribute('numFmtId');
+        const id = String(Math.max(163, ...list.map((x) => Number(x.getAttribute('numFmtId')))) + 1);
+        const el = styles.createElementNS(NS, 'numFmt'); el.setAttribute('numFmtId', id); el.setAttribute('formatCode', code);
+        append('numFmts', 'numFmt', el);
+        return id;
+      };
+      const byCol = (v) => Object.fromEntries(COLS.map((col) => [col, make({ ...v, col })]));
       const st = {
-        title: make({ bold: true, size: 14 }), note: make({ align: 'left' }), head: make({ bold: true, fill: 'FFD9D9D9' }),
-        band: make({ bold: true, size: 11, align: 'left', fill: 'FFD8E4BC' }), center: make({}), left: make({ align: 'left' }),
-        item: make({ align: 'left', font: RED }), itemLow: make({ align: 'left', font: RED, fill: YELLOW }),
+        title: make({ align: 'left', title: true }), month: make({ numFmt: fmtId() }), center: make({}), left: make({ align: 'left' }),
+        v: byCol({}), x: byCol({ font: RED }), low: byCol({ font: RED, fill: YELLOW }), flag: byCol({ fill: YELLOW }), unfinished: make({ col: 'I', font: RED }),
       };
+      // 表頭文字與樣式沿用範本第 3 列（科別在合併的 B1），月份比照科別
+      const g = sheets.find((x) => x.name === templateName)?.grid || {};
+      const headCols = [...COLS, 'I', ...CONTACT_COLS];
+      const fallback = [...ITEM_LABEL, '本月有未完成的', '登錄人', '教學主治', '部主任', '備註'];
+      const head = ['月份', '科別', ...headCols.map((c, i) => str(g[3]?.[c]) || fallback[i])];
+      st.head = [sOf.B1, sOf.B1, ...headCols.map((c) => sOf[`${c}3`])].map((x) => x || st.center);
       const path = uniquePath('xl/worksheets/sheet1.xml');
-      zip.file(path, summaryXml(summarize(plans, sheets), st));
+      zip.file(path, summaryXml(months, head, st));
       addOverride(path, 'application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml');
       addSheetEl(SUMMARY_SHEET, addSheetRel(path));
       const at = sheetEls().length - 1;
-      setDefinedName('_xlnm.Print_Titles', at, `'${SUMMARY_SHEET}'!$1:$3`, false);
+      const last = months.reduce((a, m) => a + m.rows.length, 0) + 2;
+      setDefinedName('_xlnm._FilterDatabase', at, `'${SUMMARY_SHEET}'!$A$2:$M$${last}`, true);
+      setDefinedName('_xlnm.Print_Titles', at, `'${SUMMARY_SHEET}'!$1:$2`, false);
       const view = wbDoc.getElementsByTagNameNS(NS, 'workbookView')[0];
       if (view) view.setAttribute('activeTab', String(at));
     }
